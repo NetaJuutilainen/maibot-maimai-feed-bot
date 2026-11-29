@@ -308,7 +308,7 @@ class LinkageConfig(PluginConfigBase):
     )
     food_cache_minutes: float = Field(
         default=60.0,
-        description="身体食物词表（311 种 + 473 别名）的缓存时长（分钟）",
+        description="身体食物词表（启动时从身体插件自动同步，数量随其版本变化；body 1.4.1 为 326 种）的缓存时长（分钟）",
         json_schema_extra={"label": "词表缓存时长（food_cache_minutes）"},
     )
     meal_valence: float = Field(
@@ -316,7 +316,7 @@ class LinkageConfig(PluginConfigBase):
         ge=0.0,
         le=30.0,
         description=(
-            "投喂成功后给身体的瞬时好心情（body v1.3.0+ 的 valence，6 分钟自衰减）。"
+            "投喂成功后给身体的瞬时好心情（body v1.3.0+ 的 valence，约 20 分钟自衰减；v1.3.1 起重标定）。"
             "0 = 关闭；只影响情绪曲线，不影响胃容量/血糖等生理数值"
         ),
         json_schema_extra={"label": "吃完心情加成（meal_valence）"},

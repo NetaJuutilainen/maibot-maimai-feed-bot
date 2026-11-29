@@ -433,7 +433,7 @@ class BodyLinkClient:
         }
 
     async def _meal_mood(self) -> dict[str, Any] | None:
-        """吃完给一点正向瞬时情绪（body 1.3.0+ valence，6 分钟自衰减）。失败静默。"""
+        """吃完给一点正向瞬时情绪（body 1.3.0+ valence，约 20 分钟自衰减；v1.3.1 起重标定）。失败静默。"""
         try:
             delta = max(0.0, min(30.0, float(self._p.config.linkage.meal_valence)))
         except Exception:
