@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from typing import Any
@@ -202,10 +203,14 @@ class WebUIApiMixin:
             if f["type"] == "boolean":
                 value = bool(raw)
             elif f["type"] == "number":
+                if isinstance(raw, bool):
+                    return {"ok": False, "error": f"{f['label']} 必须是数字"}
                 try:
                     value = float(raw)
                 except (TypeError, ValueError):
                     return {"ok": False, "error": f"{f['label']} 必须是数字"}
+                if not math.isfinite(value):
+                    return {"ok": False, "error": f"{f['label']} 必须是有限数字"}
                 if f.get("min") is not None and value < float(f["min"]):
                     value = float(f["min"])
                     clamped.append(f["label"])
@@ -299,7 +304,10 @@ class WebUIApiMixin:
     ) -> dict[str, Any]:
         """保存单行映射。body_food 留空 = 解除映射。全部参数为标量（custom 页动作）。"""
         del kwargs
-        item_id = int(item_id or 0)
+        try:
+            item_id = int(item_id or 0)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "item_id 必须是整数"}
         row = await self.db.fetchone(
             "SELECT item_id FROM shop_items WHERE item_id = ?", (item_id,)
         )
@@ -311,7 +319,8 @@ class WebUIApiMixin:
         if kind not in _BODY_KINDS:
             return {"ok": False, "error": "类型只支持 meal / snack / drink"}
         try:
-            grams = max(0.0, min(float(body_grams or 0.0), 3000.0))
+            grams_val = float(body_grams or 0.0)
+            grams = max(0.0, min(grams_val, 3000.0)) if math.isfinite(grams_val) else 0.0
         except (TypeError, ValueError):
             grams = 0.0
 
@@ -354,7 +363,10 @@ class WebUIApiMixin:
     ) -> dict[str, Any]:
         """整行保存：道具完整信息 + 身体映射 + 投喂风格一次写入（改名带同名查重）。"""
         del kwargs
-        item_id = int(item_id or 0)
+        try:
+            item_id = int(item_id or 0)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "item_id 必须是整数"}
         row = await self.db.fetchone(
             "SELECT name, scope, group_id, style_prompt, style_duration_minutes FROM shop_items WHERE item_id = ?",
             (item_id,),
@@ -383,9 +395,12 @@ class WebUIApiMixin:
         if price < 0 or price > 1_000_000:
             return {"ok": False, "error": "价格需在 0 ~ 1,000,000 之间"}
         try:
-            sat = max(-1000.0, min(float(satiety_bonus), 1000.0))
+            sat_val = float(satiety_bonus)
         except (TypeError, ValueError):
             return {"ok": False, "error": "饱食度必须是数字"}
+        if not math.isfinite(sat_val):
+            return {"ok": False, "error": "饱食度必须是有限数字"}
+        sat = max(-1000.0, min(sat_val, 1000.0))
         emoji = str(emoji or "").strip()[:8]
         desc = strip_outer_quotes(str(description or ""))[:100]
         word = str(body_food or "").strip()
@@ -393,7 +408,8 @@ class WebUIApiMixin:
         if kind not in _BODY_KINDS:
             return {"ok": False, "error": "类型只支持 meal / snack / drink"}
         try:
-            grams = max(0.0, min(float(body_grams or 0.0), 3000.0))
+            grams_val = float(body_grams or 0.0)
+            grams = max(0.0, min(grams_val, 3000.0)) if math.isfinite(grams_val) else 0.0
         except (TypeError, ValueError):
             grams = 0.0
 
@@ -439,8 +455,11 @@ class WebUIApiMixin:
     ) -> dict[str, Any]:
         """切换在售状态（1 上架 / 0 下架，软下架——数据保留）。"""
         del kwargs
-        item_id = int(item_id or 0)
-        on_sale = 1 if int(on_sale or 0) == 1 else 0
+        try:
+            item_id = int(item_id or 0)
+            on_sale = 1 if int(on_sale or 0) == 1 else 0
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "参数必须是整数"}
         row = await self.db.fetchone(
             "SELECT item_id FROM shop_items WHERE item_id = ?", (item_id,)
         )
@@ -509,9 +528,12 @@ class WebUIApiMixin:
         if price < 0 or price > 1_000_000:
             return {"ok": False, "error": "价格需在 0 ~ 1,000,000 之间"}
         try:
-            sat = max(-1000.0, min(float(satiety_bonus), 1000.0))
+            sat_val = float(satiety_bonus)
         except (TypeError, ValueError):
             return {"ok": False, "error": "饱食度必须是数字"}
+        if not math.isfinite(sat_val):
+            return {"ok": False, "error": "饱食度必须是有限数字"}
+        sat = max(-1000.0, min(sat_val, 1000.0))
         emoji = str(emoji or "").strip()[:8]
         desc = strip_outer_quotes(str(description or ""))[:100]
         word = str(body_food or "").strip()
@@ -519,7 +541,8 @@ class WebUIApiMixin:
         if kind not in _BODY_KINDS:
             return {"ok": False, "error": "类型只支持 meal / snack / drink"}
         try:
-            grams = max(0.0, min(float(body_grams or 0.0), 3000.0))
+            grams_val = float(body_grams or 0.0)
+            grams = max(0.0, min(grams_val, 3000.0)) if math.isfinite(grams_val) else 0.0
         except (TypeError, ValueError):
             grams = 0.0
 
@@ -529,7 +552,7 @@ class WebUIApiMixin:
         if style_err:
             return {"ok": False, "error": style_err}
 
-        scope = str(scope or "global").strip()
+        scope = str(scope or "global").strip() or "global"
         gid = str(group_id or "").strip()
         if scope == "group":
             if not gid:
@@ -537,9 +560,10 @@ class WebUIApiMixin:
             enabled = await self.db.get_enabled_group_ids()
             if gid not in enabled:
                 return {"ok": False, "error": f"群 {gid} 不在投喂白名单里"}
-        else:
-            scope = "global"
+        elif scope == "global":
             gid = ""
+        else:
+            return {"ok": False, "error": "scope 只支持 global / group"}
 
         dup = await self.db.fetchone(
             "SELECT 1 FROM shop_items WHERE name = ? AND scope = ? AND group_id = ? AND is_on_sale = 1",

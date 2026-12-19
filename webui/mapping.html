@@ -308,6 +308,26 @@
 
   function $(id) { return document.getElementById(id); }
 
+  function escHtml(s) {
+    if (s === null || s === undefined) return "";
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+  var escAttr = escHtml;
+
+  function safeInt(v, fallback) {
+    var n = Number(v);
+    return isFinite(n) ? Math.trunc(n) : (fallback === undefined ? 0 : fallback);
+  }
+  function safeNum(v, fallback) {
+    var n = Number(v);
+    return isFinite(n) ? n : (fallback === undefined ? 0 : fallback);
+  }
+
   function unwrap(res) {
     // 兼容桥的两种形态：裸 API 返回 / {success, result} 信封
     if (res && typeof res === "object" && !("items" in res) && res.result && typeof res.result === "object") {
@@ -318,7 +338,7 @@
 
   function showBanner(text, kind) {
     $("banner-text").textContent = text;
-    $("banner").className = "fd-banner active " + (kind || "err");
+    $("banner").className = "fd-banner active " + (kind === "okmsg" ? "okmsg" : "err");
     clearTimeout(showBanner._t);
     showBanner._t = setTimeout(hideBanner, 6000);
   }
@@ -366,7 +386,8 @@
     return keys;
   }
   function findItem(id) {
-    for (var i = 0; i < ITEMS.length; i++) if (ITEMS[i].item_id === id) return ITEMS[i];
+    var target = safeInt(id, -1);
+    for (var i = 0; i < ITEMS.length; i++) if (safeInt(ITEMS[i].item_id, -2) === target) return ITEMS[i];
     return null;
   }
 
@@ -385,7 +406,7 @@
     var tabs = [{ key: "all", label: "📋 全部" }, { key: "global", label: "🌐 全局商店" }];
     GROUPS.forEach(function (g) { tabs.push({ key: "group:" + g.group_id, label: "🏠 " + groupLabel(g.group_id) }); });
     $("scope-tabs").innerHTML = tabs.map(function (t) {
-      return '<button class="fd-tab' + (SCOPE === t.key ? " active" : "") + '" data-scope="' + t.key + '">' + t.label + "</button>";
+      return '<button type="button" class="fd-tab' + (SCOPE === t.key ? " active" : "") + '" data-scope="' + escAttr(t.key) + '">' + escHtml(t.label) + "</button>";
     }).join("");
     Array.prototype.forEach.call($("scope-tabs").children, function (btn) {
       btn.onclick = function () { SCOPE = btn.getAttribute("data-scope"); renderScopeTabs(); renderAll(); };
@@ -393,7 +414,7 @@
     var chips = [{ key: "global", label: "🌐 全局商店" }];
     GROUPS.forEach(function (g) { chips.push({ key: "group:" + g.group_id, label: "🏠 " + groupLabel(g.group_id) }); });
     $("new-scope-chips").innerHTML = chips.map(function (c) {
-      return '<button class="fd-tab' + (CREATE_SCOPE === c.key ? " active" : "") + '" data-scope="' + c.key + '">' + c.label + "</button>";
+      return '<button type="button" class="fd-tab' + (CREATE_SCOPE === c.key ? " active" : "") + '" data-scope="' + escAttr(c.key) + '">' + escHtml(c.label) + "</button>";
     }).join("");
     Array.prototype.forEach.call($("new-scope-chips").children, function (btn) {
       btn.onclick = function () { CREATE_SCOPE = btn.getAttribute("data-scope"); renderScopeTabs(); };
@@ -424,72 +445,74 @@
     var pills = [];
     var st = ov.body_state;
     if (ov.body_enabled && st) {
-      var fullness = Math.max(0, Math.min(100, 100 - Number(st.hunger || 0)));
+      var fullness = Math.max(0, Math.min(100, 100 - safeNum(st.hunger, 0)));
       pills.push('<span class="fd-pill' + (st.sleeping ? " warn" : " ok") + '">' +
-        (st.sleeping ? "🌙 睡梦中" : "清醒") + " · 胃 " + Number(st.gastric_volume_ml || 0).toFixed(0) + "mL · 血糖 " +
-        Number(st.glucose || 0).toFixed(1) + " · 饱腹 " + fullness.toFixed(0) + "/100</span>");
+        (st.sleeping ? "🌙 睡梦中" : "清醒") + " · 胃 " + safeNum(st.gastric_volume_ml, 0).toFixed(0) + "mL · 血糖 " +
+        safeNum(st.glucose, 0).toFixed(1) + " · 饱腹 " + fullness.toFixed(0) + "/100</span>");
     } else {
       pills.push('<span class="fd-pill warn">身体联动未开启（config [linkage]）</span>');
     }
-    pills.push('<span class="fd-pill">在售 <b>' + ov.total + "</b></span>");
-    pills.push('<span class="fd-pill ok">已映射 <b>' + ov.linked_count + "</b></span>");
-    if (ov.invalid_count > 0) pills.push('<span class="fd-pill warn">✗ 待修 <b>' + ov.invalid_count + "</b></span>");
+    pills.push('<span class="fd-pill">在售 <b>' + safeInt(ov.total, 0) + "</b></span>");
+    pills.push('<span class="fd-pill ok">已映射 <b>' + safeInt(ov.linked_count, 0) + "</b></span>");
+    if (safeInt(ov.invalid_count, 0) > 0) pills.push('<span class="fd-pill warn">✗ 待修 <b>' + safeInt(ov.invalid_count, 0) + "</b></span>");
     $("pills").innerHTML = pills.join("");
     $("foods-pill").textContent = "词表 " + Object.keys(FOODS.labels).length + " 种 · 别名 " + Object.keys(FOODS.aliases).length + " 条";
   }
 
   function shopRowHtml(it) {
+    var itemId = safeInt(it.item_id, 0);
+    var price = safeInt(it.price, 0);
+    var sat = safeNum(it.satiety_bonus, 0);
     var styleSub = "";
     if (it.is_clear_style) {
       styleSub = '<div class="fd-style-box clear" title="吃下后清空本群全部生效的投喂风格"><span class="fd-style-badge">🧹 清除全部投喂风格</span></div>';
     } else if (it.style_prompt) {
-      var durText = it.style_duration_minutes > 0 ? (it.style_duration_minutes + "分钟") : "永久";
-      styleSub = '<div class="fd-style-box" title="' + escAttr(it.style_prompt) + '"><span class="fd-style-badge">🎭 ' + durText + '</span><span>' + escAttr(it.style_prompt) + "</span></div>";
+      var durMin = safeInt(it.style_duration_minutes, 0);
+      var durText = durMin > 0 ? (durMin + "分钟") : "永久";
+      styleSub = '<div class="fd-style-box" title="' + escAttr(it.style_prompt) + '"><span class="fd-style-badge">🎭 ' + escHtml(durText) + '</span><span>' + escHtml(it.style_prompt) + "</span></div>";
     }
-    var name = '<div class="fd-name-title"><span>' + (it.emoji ? it.emoji : "") + escAttr(it.name) + "</span>" +
-      '<span class="fd-scope-tag">' + scopeTag(it) + "</span>" +
+    var name = '<div class="fd-name-title"><span>' + escHtml(it.emoji) + escHtml(it.name) + "</span>" +
+      '<span class="fd-scope-tag">' + escHtml(scopeTag(it)) + "</span>" +
       (it.is_on_sale ? "" : '<span class="fd-off-tag">已下架</span>') +
       "</div>" + styleSub;
-    return '<tr data-id="' + it.item_id + '">' +
+    return '<tr data-id="' + itemId + '">' +
       '<td class="fd-name">' + name + "</td>" +
       '<td><div class="fd-row-inputs">' +
-        '<label>价格<input class="fd-input fd-input-n" data-f="price" type="number" min="0" value="' + it.price + '"></label>' +
-        '<label>饱食度<input class="fd-input fd-input-n" data-f="sat" type="number" step="0.1" value="' + Number(it.satiety_bonus) + '"></label>' +
+        '<label>价格<input class="fd-input fd-input-n" data-f="price" type="number" min="0" value="' + price + '"></label>' +
+        '<label>饱食度<input class="fd-input fd-input-n" data-f="sat" type="number" step="0.1" value="' + sat + '"></label>' +
         '<label>emoji<input class="fd-input fd-input-n" data-f="emoji" maxlength="8" value="' + escAttr(it.emoji) + '"></label>' +
       "</div></td>" +
       '<td><div class="fd-actions">' +
-        '<button class="fd-btn fd-btn-sm fd-btn-primary" onclick="saveGameRow(' + it.item_id + ', this)">保存</button>' +
-        '<button class="fd-btn fd-btn-sm fd-float-keep" onclick="openEdit(' + it.item_id + ', this)">✏️ 完整编辑</button>' +
-        '<button class="fd-btn fd-btn-sm" onclick="toggleSale(' + it.item_id + ", " + (it.is_on_sale ? 0 : 1) + ', this)">' + (it.is_on_sale ? "下架" : "上架") + "</button>" +
+        '<button type="button" class="fd-btn fd-btn-sm fd-btn-primary" data-act="save-game" data-id="' + itemId + '">保存</button>' +
+        '<button type="button" class="fd-btn fd-btn-sm fd-float-keep" data-act="open-edit" data-id="' + itemId + '">✏️ 完整编辑</button>' +
+        '<button type="button" class="fd-btn fd-btn-sm" data-act="toggle-sale" data-id="' + itemId + '" data-onsale="' + (it.is_on_sale ? 0 : 1) + '">' + (it.is_on_sale ? "下架" : "上架") + "</button>" +
       "</div></td></tr>";
   }
 
   function mapRowHtml(it) {
-    var name = (it.emoji ? it.emoji : "") + it.name +
-      '<span class="fd-scope-tag">' + scopeTag(it) + "</span>";
+    var itemId = safeInt(it.item_id, 0);
+    var grams = safeNum(it.body_grams, 0);
+    var name = '<div class="fd-name-title"><span>' + escHtml(it.emoji) + escHtml(it.name) + "</span>" +
+      '<span class="fd-scope-tag">' + escHtml(scopeTag(it)) + "</span></div>";
     var vHtml = !it.body_food ? '<span class="fd-valid none">— 未映射</span>'
       : (it.valid ? '<span class="fd-valid ok">✓ 可解析</span>' : '<span class="fd-valid bad">✗ 认不出</span>');
     var kindSel = [["snack", "食物"], ["drink", "饮品"], ["meal", "整桌饭"]].map(function (kv) {
       return '<option value="' + kv[0] + '"' + (kv[0] === it.body_kind ? " selected" : "") + ">" + kv[1] + "</option>";
     }).join("");
-    return '<tr data-id="' + it.item_id + '">' +
+    return '<tr data-id="' + itemId + '">' +
       '<td class="fd-name">' + name + "</td>" +
       '<td><div class="fd-row-inputs">' +
         '<label>映射词<input class="fd-input" style="max-width:200px;" data-m="word" value="' + escAttr(it.body_food) + '" placeholder="留空=纯游戏道具"></label>' +
-        '<button class="fd-btn fd-btn-sm fd-btn-pick fd-float-keep" onclick="openPickerByRow(this)">📖 选词</button>' +
+        '<button type="button" class="fd-btn fd-btn-sm fd-btn-pick fd-float-keep" data-act="open-picker-row">📖 选词</button>' +
         '<label>类型<select class="fd-select" data-m="kind">' + kindSel + "</select></label>" +
-        '<label>克数(总量)<input class="fd-input fd-input-w" data-m="grams" type="number" min="0" max="3000" value="' + (it.body_grams > 0 ? Number(it.body_grams) : "") + '" placeholder="默认"></label>' +
+        '<label>克数(总量)<input class="fd-input fd-input-w" data-m="grams" type="number" min="0" max="3000" value="' + (grams > 0 ? grams : "") + '" placeholder="默认"></label>' +
         '<span class="fd-valid" data-m="vmark">' + vHtml + "</span>" +
       "</div></td>" +
       '<td><div class="fd-actions">' +
-        '<button class="fd-btn fd-btn-sm fd-btn-primary" onclick="saveMapRow(' + it.item_id + ', this)">保存映射</button>' +
-        '<button class="fd-btn fd-btn-sm fd-float-keep" onclick="openEdit(' + it.item_id + ', this)">✏️ 完整编辑</button>' +
-        (it.body_food ? '<button class="fd-btn fd-btn-sm fd-btn-danger" onclick="clearRow(' + it.item_id + ', this)">解除</button>' : "") +
+        '<button type="button" class="fd-btn fd-btn-sm fd-btn-primary" data-act="save-map" data-id="' + itemId + '">保存映射</button>' +
+        '<button type="button" class="fd-btn fd-btn-sm fd-float-keep" data-act="open-edit" data-id="' + itemId + '">✏️ 完整编辑</button>' +
+        (it.body_food ? '<button type="button" class="fd-btn fd-btn-sm fd-btn-danger" data-act="clear-map" data-id="' + itemId + '">解除</button>' : "") +
       "</div></td></tr>";
-  }
-
-  function escAttr(s) {
-    return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   }
 
   function renderAll() {
@@ -503,12 +526,12 @@
       var hit = passesFilter(it, filter, q);
       var scope = it.scope === "global" ? "🌐 全局" : "🏠 " + groupLabel(it.group_id);
       if (hit) {
-        if (scope !== lastScope1) { shopRows.push('<tr class="fd-scope-row"><td colspan="3">' + scope + "</td></tr>"); lastScope1 = scope; }
+        if (scope !== lastScope1) { shopRows.push('<tr class="fd-scope-row"><td colspan="3">' + escHtml(scope) + "</td></tr>"); lastScope1 = scope; }
         shopRows.push(shopRowHtml(it));
         shownShop++;
       }
       if (it.body_food && (!filter || filter === "all" || filter === "linked" || filter === "invalid") && (!q || (it.name + " " + it.body_food).toLowerCase().indexOf(q) >= 0)) {
-        if (scope !== lastScope2) { mapRows.push('<tr class="fd-scope-row"><td colspan="3">' + scope + "</td></tr>"); lastScope2 = scope; }
+        if (scope !== lastScope2) { mapRows.push('<tr class="fd-scope-row"><td colspan="3">' + escHtml(scope) + "</td></tr>"); lastScope2 = scope; }
         mapRows.push(mapRowHtml(it));
         shownMap++;
       }
@@ -720,39 +743,43 @@
 
   window.openEdit = function (itemId, btn) {
     closeInlinePanels();
-    var it = findItem(itemId);
+    var safeItemId = safeInt(itemId, 0);
+    var it = findItem(safeItemId);
     if (!it) { showBanner("道具数据不存在", "err"); return; }
-    editId = itemId;
+    editId = safeItemId;
     var sMode = it.is_clear_style ? "clear" : (it.style_prompt ? "style" : "none");
     var sPrompt = it.is_clear_style ? "" : (it.style_prompt || "");
-    var sDur = Number(it.style_duration_minutes || 0);
+    var sDur = safeInt(it.style_duration_minutes, 0);
+    var price = safeInt(it.price, 0);
+    var sat = safeNum(it.satiety_bonus, 0);
+    var grams = safeNum(it.body_grams, 0);
     var showStyleFields = sMode === "style";
     var card = document.createElement("div");
     card.className = "fd-float-card";
     card.id = "edit-card";
     card.innerHTML =
       "<div>" +
-      '<div class="fd-panel-head"><b>✏️ 编辑道具完整信息</b><span class="fd-scope-tag">' + scopeTag(it) + "</span>" +
-        '<button class="fd-btn fd-btn-sm" style="margin-left:auto;" onclick="closeInlinePanels()">关闭</button></div>' +
+      '<div class="fd-panel-head"><b>✏️ 编辑道具完整信息</b><span class="fd-scope-tag">' + escHtml(scopeTag(it)) + "</span>" +
+        '<button type="button" class="fd-btn fd-btn-sm" style="margin-left:auto;" onclick="closeInlinePanels()">关闭</button></div>' +
       '<div class="fd-edit-grid">' +
         '<div class="fd-field"><label>道具名（改名会查重）</label><input class="fd-input" data-e="name" maxlength="40" value="' + escAttr(it.name) + '"></div>' +
-        '<div class="fd-field"><label>价格（积分）</label><input class="fd-input fd-input-n" data-e="price" type="number" min="0" value="' + it.price + '"></div>' +
-        '<div class="fd-field"><label>饱食度（可负）</label><input class="fd-input fd-input-n" data-e="sat" type="number" step="0.1" value="' + Number(it.satiety_bonus) + '"></div>' +
+        '<div class="fd-field"><label>价格（积分）</label><input class="fd-input fd-input-n" data-e="price" type="number" min="0" value="' + price + '"></div>' +
+        '<div class="fd-field"><label>饱食度（可负）</label><input class="fd-input fd-input-n" data-e="sat" type="number" step="0.1" value="' + sat + '"></div>' +
         '<div class="fd-field"><label>emoji</label><input class="fd-input fd-input-n" data-e="emoji" maxlength="8" value="' + escAttr(it.emoji) + '"></div>' +
         '<div class="fd-field" style="grid-column: 1 / -1;"><label>描述</label><input class="fd-input" data-e="desc" maxlength="100" value="' + escAttr(it.description) + '"></div>' +
         '<div class="fd-field" style="grid-column: span 2;"><label>🎭 投喂风格效果</label><select class="fd-select" style="width:100%;" data-e="style_mode" onchange="onEditStyleModeChange(this)">' +
           [["none", "无风格效果"], ["style", "注入临时说话风格"], ["clear", "清除全部投喂风格"]].map(function (kv) { return '<option value="' + kv[0] + '"' + (kv[0] === sMode ? " selected" : "") + ">" + kv[1] + "</option>"; }).join("") +
         "</select></div>" +
         '<div class="fd-field" data-e="style_dur_wrap" style="grid-column: span 2;' + (showStyleFields ? "" : "display:none;") + '"><label>持续时长（分钟，0 = 永久）</label><input class="fd-input" data-e="style_dur" type="number" min="0" max="525600" value="' + sDur + '"></div>' +
-        '<div class="fd-field" data-e="style_prompt_wrap" style="grid-column: 1 / -1;' + (showStyleFields ? "" : "display:none;") + '"><label>注入风格提示词文案</label><textarea class="fd-input" data-e="style_prompt" rows="2" maxlength="500" placeholder="例如：你现在说话变得火辣又暴躁，一言不合就冒火">' + escAttr(sPrompt) + "</textarea></div>" +
-        '<div class="fd-field" style="grid-column: 1 / -1;"><label>映射食物词（留空 = 普通道具；填词 = 联动道具，可自由切换）</label><div style="display:flex; gap:8px;"><input class="fd-input" data-e="word" value="' + escAttr(it.body_food) + '" placeholder="蛋糕 或 米饭,猪肉,青菜"><button class="fd-btn fd-btn-sm fd-btn-pick fd-float-keep" onclick="openPickerByPanel(this)">📖 选词</button></div></div>' +
+        '<div class="fd-field" data-e="style_prompt_wrap" style="grid-column: 1 / -1;' + (showStyleFields ? "" : "display:none;") + '"><label>注入风格提示词文案</label><textarea class="fd-input" data-e="style_prompt" rows="2" maxlength="500" placeholder="例如：你现在说话变得火辣又暴躁，一言不合就冒火">' + escHtml(sPrompt) + "</textarea></div>" +
+        '<div class="fd-field" style="grid-column: 1 / -1;"><label>映射食物词（留空 = 普通道具；填词 = 联动道具，可自由切换）</label><div style="display:flex; gap:8px;"><input class="fd-input" data-e="word" value="' + escAttr(it.body_food) + '" placeholder="蛋糕 或 米饭,猪肉,青菜"><button type="button" class="fd-btn fd-btn-sm fd-btn-pick fd-float-keep" onclick="openPickerByPanel(this)">📖 选词</button></div></div>' +
         '<div class="fd-field" style="grid-column: span 2;"><label>类型</label><select class="fd-select" style="width:100%;" data-e="kind">' +
           [["snack", "食物"], ["drink", "饮品"], ["meal", "整桌饭"]].map(function (kv) { return '<option value="' + kv[0] + '"' + (kv[0] === (it.body_kind || "snack") ? " selected" : "") + ">" + kv[1] + "</option>"; }).join("") +
         "</select></div>" +
-        '<div class="fd-field" style="grid-column: span 2;"><label>每份克数（组合映射 = 整份总量）</label><input class="fd-input" data-e="grams" type="number" min="0" max="3000" value="' + (it.body_grams > 0 ? Number(it.body_grams) : "") + '" placeholder="留空=默认"></div>' +
+        '<div class="fd-field" style="grid-column: span 2;"><label>每份克数（组合映射 = 整份总量）</label><input class="fd-input" data-e="grams" type="number" min="0" max="3000" value="' + (grams > 0 ? grams : "") + '" placeholder="留空=默认"></div>' +
       "</div>" +
       '<div style="margin-top: 12px; display: flex; gap: 10px; align-items: center;">' +
-        '<button class="fd-btn fd-btn-primary" onclick="saveEdit()">保存全部</button>' +
+        '<button type="button" class="fd-btn fd-btn-primary" onclick="saveEdit()">保存全部</button>' +
         '<span class="fd-hint" style="margin: 0;">普通 ↔ 联动 自由切换：清空映射词保存 = 恢复普通道具</span>' +
       "</div></div>";
     placeCard(card, btn);
@@ -931,7 +958,7 @@
 
   function renderPickerSel() {
     $("picker-sel").innerHTML = pickerSel.length
-      ? "已选（点词可取消）：" + pickerSel.map(function (w) { return '<span class="fd-sel-word">' + escAttr(w) + "</span>"; }).join("")
+      ? "已选（点词可取消）：" + pickerSel.map(function (w) { return '<span class="fd-sel-word">' + escHtml(w) + "</span>"; }).join("")
       : "已选：无";
   }
 
@@ -943,9 +970,9 @@
     }
     var names = Object.keys(counts).sort();
     $("picker-chips").innerHTML =
-      '<button class="fd-chip' + (pickerGroup === "" ? " active" : "") + '" data-g="">全部 ' + Object.keys(FOODS.labels).length + "</button>" +
+      '<button type="button" class="fd-chip' + (pickerGroup === "" ? " active" : "") + '" data-g="">全部 ' + Object.keys(FOODS.labels).length + "</button>" +
       names.map(function (n) {
-        return '<button class="fd-chip' + (pickerGroup === n ? " active" : "") + '" data-g="' + escAttr(n) + '">' + escAttr(n) + " " + counts[n] + "</button>";
+        return '<button type="button" class="fd-chip' + (pickerGroup === n ? " active" : "") + '" data-g="' + escAttr(n) + '">' + escHtml(n) + " " + safeInt(counts[n], 0) + "</button>";
       }).join("");
     tagHostComponents($("picker-chips"));
   }
@@ -966,11 +993,11 @@
       wrap.innerHTML = words.length
         ? words.map(function (w) {
             var sel = pickerSel.indexOf(w) >= 0;
-            return '<button type="button" class="fd-food' + (sel ? " sel" : "") + '" data-word="' + escAttr(w) + '">' + (sel ? "✓ " : "") + escAttr(w) + "</button>";
+            return '<button type="button" class="fd-food' + (sel ? " sel" : "") + '" data-word="' + escAttr(w) + '">' + (sel ? "✓ " : "") + escHtml(w) + "</button>";
           }).join("")
         : '<div class="fd-loading">没有匹配的食物——请换个词，或直接在映射框手写中文食物名</div>';
     } catch (err) {
-      wrap.innerHTML = '<div class="fd-loading">选词渲染出错：' + escAttr(err && err.message || err) + "</div>";
+      wrap.innerHTML = '<div class="fd-loading">选词渲染出错：' + escHtml(err && err.message || err) + "</div>";
     }
     tagHostComponents(wrap);
   }
@@ -985,8 +1012,19 @@
     renderPickerSel();
   }
 
-  // 事件委托：选词面板挂一个监听器，处理 chip 与 food 的点击（不生成 310 个内联 onclick）
+  // 事件委托：处理表格行动作按钮、选词面板 chip 与 food 点击（不生成内联 onclick）
   document.addEventListener("click", function (ev) {
+    var actBtn = ev.target.closest ? ev.target.closest("[data-act]") : null;
+    if (actBtn) {
+      var act = actBtn.getAttribute("data-act");
+      var aid = safeInt(actBtn.getAttribute("data-id"), 0);
+      if (act === "save-game") { closeInlinePanels(); window.saveGameRow(aid, actBtn); return; }
+      if (act === "open-edit") { window.openEdit(aid, actBtn); return; }
+      if (act === "toggle-sale") { closeInlinePanels(); window.toggleSale(aid, safeInt(actBtn.getAttribute("data-onsale"), 0), actBtn); return; }
+      if (act === "save-map") { closeInlinePanels(); window.saveMapRow(aid, actBtn); return; }
+      if (act === "clear-map") { closeInlinePanels(); window.clearRow(aid, actBtn); return; }
+      if (act === "open-picker-row") { window.openPickerByRow(actBtn); return; }
+    }
     var chip = ev.target.closest ? ev.target.closest(".fd-chip[data-g]") : null;
     if (chip) { pickerGroup = chip.getAttribute("data-g"); renderPickerChips(); renderPickerGrid(); return; }
     var food = ev.target.closest ? ev.target.closest(".fd-food[data-word]") : null;
@@ -996,22 +1034,6 @@
       if (document.querySelector(".fd-float-card")) closeInlinePanels();
     }
   });
-
-  function fillDatalist() {
-    var labels = Object.keys(FOODS.labels).map(function (k) { return FOODS.labels[k]; }).sort();
-    $("food-datalist").innerHTML = labels.map(function (l) { return '<option value="' + escAttr(l) + '">'; }).join("");
-    // 新建表单的作用域 chips
-    var chips = [{ key: "global", label: "🌐 全局商店" }];
-    GROUPS.forEach(function (g) { chips.push({ key: "group:" + g.group_id, label: "🏠 " + groupLabel(g.group_id) }); });
-    $("new-scope-chips").innerHTML = chips.map(function (c) {
-      return '<button class="fd-tab' + (CREATE_SCOPE === c.key ? " active" : "") + '" data-scope="' + c.key + '">' + c.label + "</button>";
-    }).join("");
-    Array.prototype.forEach.call($("new-scope-chips").children, function (btn) {
-      btn.onclick = function () { CREATE_SCOPE = btn.getAttribute("data-scope"); renderScopeTabs(); };
-    });
-    tagHostComponents($("scope-tabs"));
-    tagHostComponents($("new-scope-chips"));
-  }
 
   // ---- ⚙ 插件设置卡片渲染 ----
   function renderSettings(values) {
@@ -1024,18 +1046,18 @@
     };
     var html = "";
     for (var sec in bySec) {
-      html += '<div class="fd-settings-group"><h3>' + (secLabels[sec] || sec) + '</h3><div class="fd-settings-grid">';
+      html += '<div class="fd-settings-group"><h3>' + escHtml(secLabels[sec] || sec) + '</h3><div class="fd-settings-grid">';
       bySec[sec].forEach(function (f) {
         var full = sec + "." + f.key;
         var val = values && values[sec] ? values[sec][f.key] : "";
-        var box = '<div class="fd-setting"><label>' + escAttr(f.label) + "</label>";
+        var box = '<div class="fd-setting"><label>' + escHtml(f.label) + "</label>";
         if (f.type === "boolean") {
-          box += '<select class="fd-select" style="width:100%;" data-cf="' + full + '">' +
+          box += '<select class="fd-select" style="width:100%;" data-cf="' + escAttr(full) + '">' +
             '<option value="true"' + (val === true ? " selected" : "") + ">开启</option>" +
             '<option value="false"' + (val === false ? " selected" : "") + ">关闭</option></select>";
         } else {
-          box += '<input class="fd-input" data-cf="' + full + '" type="' + (f.type === "number" ? "number" : "text") + '"' +
-            (f.min !== undefined ? ' min="' + f.min + '" max="' + f.max + '"' : "") +
+          box += '<input class="fd-input" data-cf="' + escAttr(full) + '" type="' + (f.type === "number" ? "number" : "text") + '"' +
+            (f.min !== undefined ? ' min="' + safeNum(f.min, 0) + '" max="' + safeNum(f.max, 0) + '"' : "") +
             (f.type === "number" ? ' step="0.1"' : "") +
             ' value="' + escAttr(val === null || val === undefined ? "" : val) + '">';
         }
@@ -1082,7 +1104,7 @@
       renderSettings(ov.config || {});
       tagHostComponents(document);
     }).catch(function (err) {
-      $("shop-wrap").innerHTML = '<div class="fd-loading">加载失败：' + escAttr(err && err.message || err) + "</div>";
+      $("shop-wrap").innerHTML = '<div class="fd-loading">加载失败：' + escHtml(err && err.message || err) + "</div>";
       $("map-wrap").innerHTML = '<div class="fd-loading">加载失败</div>';
       showBanner("加载失败：" + (err && err.message || err), "err");
     });
@@ -1136,7 +1158,7 @@
     } catch (e) { /* 主题信息缺失不阻断 */ }
     loadAll();
   }).catch(function (err) {
-    $("shop-wrap").innerHTML = '<div class="fd-loading">桥初始化失败：' + escAttr(err && err.message || err) + "</div>";
+    $("shop-wrap").innerHTML = '<div class="fd-loading">桥初始化失败：' + escHtml(err && err.message || err) + "</div>";
   });
 })();
 </script>

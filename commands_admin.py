@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import math
 import re
 import time
 
@@ -31,16 +32,33 @@ class AdminCommandsMixin:
 
     # ---- 权限与过滤 ----
 
-    def _is_bot_admin(self, user_id: str) -> bool:
-        """判断是否为Bot管理员。"""
-        return user_id in self.config.admin.admin_users
+    @staticmethod
+    def _norm_id(value: Any) -> str:
+        """规范化用户/群 ID，避免 None、整数或首尾空白绕过权限判断。"""
+        if value is None:
+            return ""
+        return str(value).strip()
 
-    async def _is_group_admin(self, group_id: str, user_id: str) -> bool:
-        """判断是否为指定群的管理员（含Bot管理员）。从数据库读取运行时授权。"""
-        if self._is_bot_admin(user_id):
+    def _is_bot_admin(self, user_id: Any) -> bool:
+        """判断是否为Bot管理员。"""
+        uid = self._norm_id(user_id)
+        if not uid:
+            return False
+        admins = getattr(self.config.admin, "admin_users", None) or []
+        return any(self._norm_id(a) == uid for a in admins if self._norm_id(a))
+
+    async def _is_group_admin(self, group_id: Any, user_id: Any) -> bool:
+        """判断是否为指定已启用群的管理员（含Bot管理员）。从数据库读取运行时授权。"""
+        uid = self._norm_id(user_id)
+        if not uid:
+            return False
+        if self._is_bot_admin(uid):
             return True
-        admins = await self.db.get_group_admins(group_id)
-        return user_id in admins
+        gid = self._norm_id(group_id)
+        if not gid or not self._is_group_enabled(gid):
+            return False
+        admins = await self.db.get_group_admins(gid)
+        return any(self._norm_id(a) == uid for a in admins if self._norm_id(a))
 
     def _group_whitelist_mode(self) -> bool:
         """是否处于「按群隔离/白名单」模式：config.toml 的 group_admins 即唯一开关。"""
@@ -51,17 +69,108 @@ class AdminCommandsMixin:
 
     def _enabled_group_ids(self) -> set[str]:
         """返回当前已启用的群号。"""
-        return set(self._enabled_groups)
+        return {self._norm_id(g) for g in self._enabled_groups if self._norm_id(g)}
 
-    def _is_group_enabled(self, group_id: str) -> bool:
+    def _is_group_enabled(self, group_id: Any) -> bool:
         """判断群是否已在数据库中启用。"""
-        return group_id in self._enabled_groups
+        gid = self._norm_id(group_id)
+        if not gid:
+            return False
+        return gid in self._enabled_group_ids()
 
-    def _check_group_enabled(self, group_id: str) -> bool:
+    def _check_group_enabled(self, group_id: Any) -> bool:
         """群聊时检查群是否授权，私聊时放行。未授权群静默忽略。"""
-        if group_id and not self._is_group_enabled(group_id):
+        gid = self._norm_id(group_id)
+        if gid and not self._is_group_enabled(gid):
             return False
         return True
+
+    async def _require_private_bot_admin(
+        self,
+        stream_id: str,
+        user_id: str,
+        group_id: str,
+        *,
+        denied_msg: str = "只有Bot管理员才能执行此命令",
+    ) -> tuple[bool, str]:
+        """校验仅限私聊的 Bot 管理员命令（未启用群对非 Bot 管理员静默忽略）。"""
+        if not user_id:
+            return False, "无法获取用户信息"
+        if group_id:
+            if not self._is_group_enabled(group_id) and not self._is_bot_admin(user_id):
+                return False, "群未授权"
+            await self.ctx.send.text("Bot管理员命令请私聊Bot使用", stream_id)
+            return False, "非私聊"
+        if not self._is_bot_admin(user_id):
+            await self.ctx.send.text(denied_msg, stream_id)
+            return False, "非管理员"
+        return True, ""
+
+    async def _require_group_only_admin(
+        self,
+        stream_id: str,
+        user_id: str,
+        group_id: str,
+        *,
+        no_group_msg: str,
+        no_group_reason: str = "非群聊",
+        denied_msg: str = "只有群管理员或Bot管理员才能执行此命令",
+    ) -> tuple[bool, str]:
+        """校验仅限群聊的群管理员/Bot管理员命令（未启用群对非 Bot 管理员静默忽略）。"""
+        if not user_id:
+            return False, "无法获取用户信息"
+        if not group_id:
+            await self.ctx.send.text(no_group_msg, stream_id)
+            return False, no_group_reason
+        if not self._is_group_enabled(group_id) and not self._is_bot_admin(user_id):
+            return False, "群未授权"
+        if not await self._is_group_admin(group_id, user_id):
+            await self.ctx.send.text(denied_msg, stream_id)
+            return False, "非管理员"
+        return True, ""
+
+    async def _require_admin_context(
+        self,
+        stream_id: str,
+        user_id: str,
+        group_id: str,
+        *,
+        group_denied_msg: str = "只有管理员才能执行此命令",
+        private_denied_msg: str = "只有Bot管理员才能执行此命令",
+    ) -> tuple[bool, str]:
+        """校验「群内群管理员 / 私聊Bot管理员」基础权限（未启用群对非 Bot 管理员静默忽略）。"""
+        if not user_id:
+            return False, "无法获取用户信息"
+        if group_id:
+            if not self._is_group_enabled(group_id) and not self._is_bot_admin(user_id):
+                return False, "群未授权"
+            if not await self._is_group_admin(group_id, user_id):
+                await self.ctx.send.text(group_denied_msg, stream_id)
+                return False, "非管理员"
+        elif not self._is_bot_admin(user_id):
+            await self.ctx.send.text(private_denied_msg, stream_id)
+            return False, "非管理员"
+        return True, ""
+
+    async def _resolve_target_group_for_admin(
+        self,
+        stream_id: str,
+        user_id: str,
+        group_id: str,
+        target_group: str,
+        *,
+        missing_group_msg: str,
+        cross_group_msg: str,
+    ) -> tuple[str | None, str]:
+        """解析并校验管理员命令的目标群号：群管理员只能操作当前群，Bot管理员可跨群。"""
+        effective_group = target_group or group_id
+        if not effective_group:
+            await self.ctx.send.text(missing_group_msg, stream_id)
+            return None, "缺少群号"
+        if effective_group != group_id and not self._is_bot_admin(user_id):
+            await self.ctx.send.text(cross_group_msg, stream_id)
+            return None, "禁止跨群操作"
+        return effective_group, ""
 
     # ---- 道具参数解析 ----
 
@@ -102,12 +211,11 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 全局上架 命令。"""
-        if group_id:
-            await self.ctx.send.text("Bot管理员命令请私聊Bot使用", stream_id)
-            return False, "非私聊", True
-        if not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_private_bot_admin(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -128,6 +236,9 @@ class AdminCommandsMixin:
             return False, "价格格式错误", True
 
         satiety_bonus, emoji, desc = self._parse_item_rest(rest)
+        if not math.isfinite(satiety_bonus):
+            await self.ctx.send.text("饱食度必须是有限数字", stream_id)
+            return False, "饱食度格式错误", True
 
         row = await self.db.fetchone(
             "SELECT 1 FROM shop_items WHERE name = ? AND scope = 'global' AND is_on_sale = 1",
@@ -165,12 +276,11 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 全局下架 命令。"""
-        if group_id:
-            await self.ctx.send.text("Bot管理员命令请私聊Bot使用", stream_id)
-            return False, "非私聊", True
-        if not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_private_bot_admin(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -204,13 +314,11 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 修改饱食度 命令。"""
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能执行此命令", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -224,13 +332,23 @@ class AdminCommandsMixin:
             await self.ctx.send.text("用法：/投喂管理 修改饱食度 <全局|群> <道具名> <饱食度>", stream_id)
             return False, "参数缺失", True
 
+        if scope not in ("全局", "群"):
+            await self.ctx.send.text("作用域只支持「全局」或「群」", stream_id)
+            return False, "作用域无效", True
+
         try:
             satiety_bonus = float(satiety_str)
         except ValueError:
             await self.ctx.send.text("饱食度必须是数字", stream_id)
             return False, "饱食度格式错误", True
+        if not math.isfinite(satiety_bonus):
+            await self.ctx.send.text("饱食度必须是有限数字", stream_id)
+            return False, "饱食度格式错误", True
 
         if scope == "全局":
+            if not self._is_bot_admin(user_id):
+                await self.ctx.send.text("只有Bot管理员才能修改全局道具的饱食度", stream_id)
+                return False, "非Bot管理员", True
             rowcount = await self.db.execute_rowcount(
                 "UPDATE shop_items SET satiety_bonus = ? WHERE name = ? AND scope = 'global' AND is_on_sale = 1",
                 (satiety_bonus, item_name),
@@ -268,12 +386,18 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 设置风格 命令：在哪个群发送就对哪个群的同名道具生效。"""
-        if not group_id:
-            await self.ctx.send.text("设置群道具风格需要在群聊中使用", stream_id)
-            return False, "缺少群号", True
-        if not await self._is_group_admin(group_id, user_id):
-            await self.ctx.send.text("只有管理员才能设置群道具风格", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_group_only_admin(
+            stream_id,
+            user_id,
+            group_id,
+            no_group_msg="设置群道具风格需要在群聊中使用",
+            no_group_reason="缺少群号",
+            denied_msg="只有管理员才能设置群道具风格",
+        )
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -329,12 +453,18 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 清除风格 命令：清除当前群同名道具的风格。"""
-        if not group_id:
-            await self.ctx.send.text("清除群道具风格需要在群聊中使用", stream_id)
-            return False, "缺少群号", True
-        if not await self._is_group_admin(group_id, user_id):
-            await self.ctx.send.text("只有管理员才能清除群道具风格", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_group_only_admin(
+            stream_id,
+            user_id,
+            group_id,
+            no_group_msg="清除群道具风格需要在群聊中使用",
+            no_group_reason="缺少群号",
+            denied_msg="只有管理员才能清除群道具风格",
+        )
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -370,12 +500,16 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 全局设置风格 命令。"""
-        if group_id:
-            await self.ctx.send.text("Bot管理员命令请私聊Bot使用", stream_id)
-            return False, "非私聊", True
-        if not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能设置全局道具风格", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_private_bot_admin(
+            stream_id,
+            user_id,
+            group_id,
+            denied_msg="只有Bot管理员才能设置全局道具风格",
+        )
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -431,12 +565,16 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 全局清除风格 命令。"""
-        if group_id:
-            await self.ctx.send.text("Bot管理员命令请私聊Bot使用", stream_id)
-            return False, "非私聊", True
-        if not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能清除全局道具风格", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_private_bot_admin(
+            stream_id,
+            user_id,
+            group_id,
+            denied_msg="只有Bot管理员才能清除全局道具风格",
+        )
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -472,12 +610,18 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 设置清除效果 命令：把本群同名道具设为清除型。"""
-        if not group_id:
-            await self.ctx.send.text("设置群道具清除效果需要在群聊中使用", stream_id)
-            return False, "缺少群号", True
-        if not await self._is_group_admin(group_id, user_id):
-            await self.ctx.send.text("只有管理员才能设置群道具清除效果", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_group_only_admin(
+            stream_id,
+            user_id,
+            group_id,
+            no_group_msg="设置群道具清除效果需要在群聊中使用",
+            no_group_reason="缺少群号",
+            denied_msg="只有管理员才能设置群道具清除效果",
+        )
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -515,12 +659,16 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 全局设置清除效果 命令。"""
-        if group_id:
-            await self.ctx.send.text("Bot管理员命令请私聊Bot使用", stream_id)
-            return False, "非私聊", True
-        if not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能设置全局道具清除效果", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_private_bot_admin(
+            stream_id,
+            user_id,
+            group_id,
+            denied_msg="只有Bot管理员才能设置全局道具清除效果",
+        )
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -558,30 +706,34 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 积分 命令。"""
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能执行此命令", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
             matched_groups = {}
 
-        target_user = str(matched_groups.get("target_user") or "").strip()
+        target_user = self._norm_id(matched_groups.get("target_user"))
         amount_str = str(matched_groups.get("amount") or "").strip()
-        target_group = str(matched_groups.get("target_group") or "").strip()
+        target_group = self._norm_id(matched_groups.get("target_group"))
 
         if not target_user or not amount_str:
             await self.ctx.send.text("用法：/投喂管理 积分 <QQ号> <数量> [群号]", stream_id)
             return False, "参数缺失", True
 
-        effective_group = target_group or group_id
-        if not effective_group:
-            await self.ctx.send.text("需要指定群号：/投喂管理 积分 <QQ号> <数量> <群号>", stream_id)
-            return False, "缺少群号", True
+        effective_group, group_err = await self._resolve_target_group_for_admin(
+            stream_id,
+            user_id,
+            group_id,
+            target_group,
+            missing_group_msg="需要指定群号：/投喂管理 积分 <QQ号> <数量> <群号>",
+            cross_group_msg="群管理员只能管理当前群的积分，不能跨群操作",
+        )
+        if effective_group is None:
+            return False, group_err, True
 
         try:
             amount = int(amount_str)
@@ -618,13 +770,11 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 属性 命令。"""
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能执行此命令", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -632,7 +782,7 @@ class AdminCommandsMixin:
 
         attr_key = str(matched_groups.get("attr_key") or "").strip()
         attr_value_str = str(matched_groups.get("attr_value") or "").strip()
-        target_group = str(matched_groups.get("target_group") or "").strip()
+        target_group = self._norm_id(matched_groups.get("target_group"))
 
         if not attr_key or not attr_value_str:
             await self.ctx.send.text(
@@ -647,15 +797,24 @@ class AdminCommandsMixin:
             )
             return False, "无效属性名", True
 
-        effective_group = target_group or group_id
-        if not effective_group:
-            await self.ctx.send.text("需要指定群号：/投喂管理 属性 satiety <值> <群号>", stream_id)
-            return False, "缺少群号", True
+        effective_group, group_err = await self._resolve_target_group_for_admin(
+            stream_id,
+            user_id,
+            group_id,
+            target_group,
+            missing_group_msg="需要指定群号：/投喂管理 属性 satiety <值> <群号>",
+            cross_group_msg="群管理员只能设置当前群的属性，不能跨群操作",
+        )
+        if effective_group is None:
+            return False, group_err, True
 
         try:
             attr_value = float(attr_value_str)
         except ValueError:
             await self.ctx.send.text("属性值必须是数字", stream_id)
+            return False, "属性值格式错误", True
+        if not math.isfinite(attr_value):
+            await self.ctx.send.text("属性值必须是有限数字", stream_id)
             return False, "属性值格式错误", True
 
         await self.db.set_satiety(attr_value, effective_group)
@@ -678,29 +837,33 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 重置签到 命令。"""
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能执行此命令", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
             matched_groups = {}
 
-        target_user = str(matched_groups.get("target_user") or "").strip()
-        target_group = str(matched_groups.get("target_group") or "").strip()
+        target_user = self._norm_id(matched_groups.get("target_user"))
+        target_group = self._norm_id(matched_groups.get("target_group"))
 
         if not target_user:
             await self.ctx.send.text("用法：/投喂管理 重置签到 <QQ号> [群号]", stream_id)
             return False, "参数缺失", True
 
-        effective_group = target_group or group_id
-        if not effective_group:
-            await self.ctx.send.text("需要指定群号：/投喂管理 重置签到 <QQ号> <群号>", stream_id)
-            return False, "缺少群号", True
+        effective_group, group_err = await self._resolve_target_group_for_admin(
+            stream_id,
+            user_id,
+            group_id,
+            target_group,
+            missing_group_msg="需要指定群号：/投喂管理 重置签到 <QQ号> <群号>",
+            cross_group_msg="群管理员只能重置当前群的签到记录，不能跨群操作",
+        )
+        if effective_group is None:
+            return False, group_err, True
 
         uid = self.db.user_key(target_user, effective_group)
         await self.db.execute_commit(
@@ -727,12 +890,11 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 签到积分 命令，设置全局签到基础积分。"""
-        if group_id:
-            await self.ctx.send.text("Bot管理员命令请私聊Bot使用", stream_id)
-            return False, "非私聊", True
-        if not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_private_bot_admin(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -774,26 +936,26 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 授权 命令。"""
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能执行此命令", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
             matched_groups = {}
 
-        target_group_id = str(matched_groups.get("group_id") or "").strip()
-        target_user = str(matched_groups.get("target_user") or "").strip()
+        target_group_id = self._norm_id(matched_groups.get("group_id"))
+        target_user = self._norm_id(matched_groups.get("target_user"))
 
         if not target_group_id or not target_user:
             await self.ctx.send.text("用法：/投喂管理 授权 <群号> <QQ号>", stream_id)
             return False, "参数缺失", True
 
-        if group_id and target_group_id != group_id:
+        if (group_id and target_group_id != group_id) or (
+            target_group_id != group_id and not self._is_bot_admin(user_id)
+        ):
             await self.ctx.send.text("群聊中只能授权当前群的管理员", stream_id)
             return False, "跨群授权", True
 
@@ -838,26 +1000,26 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 取消授权 命令。"""
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能执行此命令", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
             matched_groups = {}
 
-        target_group_id = str(matched_groups.get("group_id") or "").strip()
-        target_user = str(matched_groups.get("target_user") or "").strip()
+        target_group_id = self._norm_id(matched_groups.get("group_id"))
+        target_user = self._norm_id(matched_groups.get("target_user"))
 
         if not target_group_id or not target_user:
             await self.ctx.send.text("用法：/投喂管理 取消授权 <群号> <QQ号>", stream_id)
             return False, "参数缺失", True
 
-        if group_id and target_group_id != group_id:
+        if (group_id and target_group_id != group_id) or (
+            target_group_id != group_id and not self._is_bot_admin(user_id)
+        ):
             await self.ctx.send.text("群聊中只能取消授权当前群的管理员", stream_id)
             return False, "跨群取消授权", True
 
@@ -886,25 +1048,29 @@ class AdminCommandsMixin:
         group_id: str = "",
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
-        """处理 /投喂管理 群列表 命令，显示所有已配置群及其管理员。"""
+        """处理 /投喂管理 群列表 命令，Bot管理员查看全部授权群，群管理员仅查看当前群。"""
         del kwargs
 
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能执行此命令", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(stream_id, user_id, group_id)
+        if not ok:
+            return False, reason, True
 
-        # 从数据库获取已启用的群列表
+        # 从数据库获取已启用的群列表；群管理员仅展示当前群，避免泄露其他群号与管理员 QQ
         enabled_groups = self._enabled_group_ids()
-        if not enabled_groups:
+        is_bot_admin = self._is_bot_admin(user_id)
+        if is_bot_admin:
+            target_groups = sorted(enabled_groups)
+        else:
+            target_groups = [group_id] if group_id and group_id in enabled_groups else []
+
+        if not target_groups:
             await self.ctx.send.text("暂无已授权的群", stream_id)
             return True, "无授权群", True
 
-        lines = ["📋 已授权群列表"]
-        for gid in sorted(enabled_groups):
+        lines = ["📋 已授权群列表" if is_bot_admin else "📋 本群管理员列表"]
+        for gid in target_groups:
             admins = await self.db.get_group_admins(gid)
             if admins:
                 admin_str = ", ".join(admins)
@@ -930,13 +1096,18 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 群上架 命令。"""
-        if not group_id:
-            await self.ctx.send.text("群上架仅支持在群聊中使用", stream_id)
-            return False, "非群聊", True
-
-        if not await self._is_group_admin(group_id, user_id):
-            await self.ctx.send.text("只有群管理员或Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_group_only_admin(
+            stream_id,
+            user_id,
+            group_id,
+            no_group_msg="群上架仅支持在群聊中使用",
+            no_group_reason="非群聊",
+            denied_msg="只有群管理员或Bot管理员才能执行此命令",
+        )
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -957,6 +1128,9 @@ class AdminCommandsMixin:
             return False, "价格格式错误", True
 
         satiety_bonus, emoji, desc = self._parse_item_rest(rest)
+        if not math.isfinite(satiety_bonus):
+            await self.ctx.send.text("饱食度必须是有限数字", stream_id)
+            return False, "饱食度格式错误", True
 
         row = await self.db.fetchone(
             "SELECT 1 FROM shop_items WHERE name = ? AND scope = 'group' AND group_id = ? AND is_on_sale = 1",
@@ -994,13 +1168,18 @@ class AdminCommandsMixin:
         **kwargs: Any,
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 群下架 命令。"""
-        if not group_id:
-            await self.ctx.send.text("群下架仅支持在群聊中使用", stream_id)
-            return False, "非群聊", True
-
-        if not await self._is_group_admin(group_id, user_id):
-            await self.ctx.send.text("只有群管理员或Bot管理员才能执行此命令", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_group_only_admin(
+            stream_id,
+            user_id,
+            group_id,
+            no_group_msg="群下架仅支持在群聊中使用",
+            no_group_reason="非群聊",
+            denied_msg="只有群管理员或Bot管理员才能执行此命令",
+        )
+        if not ok:
+            return False, reason, True
 
         matched_groups = kwargs.get("matched_groups")
         if not isinstance(matched_groups, dict):
@@ -1036,17 +1215,17 @@ class AdminCommandsMixin:
         """处理 /投喂管理 规则 命令：输出管理员可用的全部指令。"""
         del kwargs
 
-        if not user_id:
-            return False, "无法获取用户信息", True
-
-        # 管理员门槛：Bot管理员，或群聊中的群管理员
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能查看管理规则", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能查看管理规则", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(
+            stream_id,
+            user_id,
+            group_id,
+            group_denied_msg="只有管理员才能查看管理规则",
+            private_denied_msg="只有Bot管理员才能查看管理规则",
+        )
+        if not ok:
+            return False, reason, True
 
         lines = [
             "📖 投喂管理规则（管理员指令）",
@@ -1067,13 +1246,13 @@ class AdminCommandsMixin:
             "/投喂管理 设置清除效果 <道具名>",
             "",
             "【群管理员·群内 / Bot管理员·私聊】",
-            "/投喂管理 修改饱食度 <全局|群> <道具名> <饱食度>",
-            "/投喂管理 积分 <QQ号> <积分值> [群号]（覆盖式设置，不是增减）",
-            "/投喂管理 属性 <属性名> <值> [群号]",
-            "/投喂管理 重置签到 <QQ号> [群号]",
-            "/投喂管理 授权 <群号> <QQ号>",
-            "/投喂管理 取消授权 <群号> <QQ号>",
-            "/投喂管理 群列表",
+            "/投喂管理 修改饱食度 <全局|群> <道具名> <饱食度>（全局仅Bot管理员）",
+            "/投喂管理 积分 <QQ号> <积分值> [群号]（覆盖式设置；群管理员仅限本群）",
+            "/投喂管理 属性 <属性名> <值> [群号]（群管理员仅限本群）",
+            "/投喂管理 重置签到 <QQ号> [群号]（群管理员仅限本群）",
+            "/投喂管理 授权 <群号> <QQ号>（群聊仅限本群）",
+            "/投喂管理 取消授权 <群号> <QQ号>（群聊仅限本群）",
+            "/投喂管理 群列表（群管理员仅看本群）",
             "",
             "【身体联动 · 群管理员·群内 / Bot管理员·私聊】",
             "/投喂管理 映射 <道具名> [食物词] [meal|snack|drink]",
@@ -1096,12 +1275,19 @@ class AdminCommandsMixin:
         返回 (道具dict, 错误信息)；成功时错误信息为空串。
         权限规则：群道具由该群管理员（或Bot管理员）管理，全局道具仅Bot管理员。
         """
-        item = await self.db.find_shop_item(item_name, group_id)
+        gid = self._norm_id(group_id)
+        item = await self.db.find_shop_item(item_name, gid)
         if item is None:
             return None, f"找不到在售道具「{item_name}」（/商店 里没有）"
         is_bot_admin = self._is_bot_admin(user_id)
         if item.get("scope") == "global" and not is_bot_admin:
-            return None, "全局道具只有 Bot 管理员才能映射"
+            return None, "全局道具只有 Bot 管理员才能修改身体映射"
+        if (
+            item.get("scope") == "group"
+            and self._norm_id(item.get("group_id")) != gid
+            and not is_bot_admin
+        ):
+            return None, "群管理员只能修改当前群道具的身体映射"
         return item, ""
 
     @Command(
@@ -1134,15 +1320,17 @@ class AdminCommandsMixin:
         kind = str(matched_groups.get("kind") or "").strip().lower()
         grams_str = str(matched_groups.get("grams") or "").strip()
 
-        if not user_id:
-            return False, "无法获取用户信息", True
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能设置身体映射", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能设置身体映射", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(
+            stream_id,
+            user_id,
+            group_id,
+            group_denied_msg="只有管理员才能设置身体映射",
+            private_denied_msg="只有Bot管理员才能设置身体映射",
+        )
+        if not ok:
+            return False, reason, True
         if not item_name:
             await self.ctx.send.text(
                 "用法：/投喂管理 映射 <道具名> [食物词] [meal|snack|drink] [每份克数]\n"
@@ -1162,7 +1350,7 @@ class AdminCommandsMixin:
             except ValueError:
                 await self.ctx.send.text("克数必须是数字", stream_id)
                 return False, "克数格式错误", True
-            if not (0 < grams <= 3000):
+            if not math.isfinite(grams) or not (0 < grams <= 3000):
                 await self.ctx.send.text("克数需在 0 < g ≤ 3000 之间", stream_id)
                 return False, "克数超出范围", True
 
@@ -1218,15 +1406,20 @@ class AdminCommandsMixin:
             matched_groups = {}
         item_name = str(matched_groups.get("item_name") or "").strip()
 
-        if not user_id:
-            return False, "无法获取用户信息", True
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能解除身体映射", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能解除身体映射", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(
+            stream_id,
+            user_id,
+            group_id,
+            group_denied_msg="只有管理员才能解除身体映射",
+            private_denied_msg="只有Bot管理员才能解除身体映射",
+        )
+        if not ok:
+            return False, reason, True
+        if not item_name:
+            await self.ctx.send.text("用法：/投喂管理 解除映射 <道具名>", stream_id)
+            return False, "参数缺失", True
 
         item, err = await self._resolve_mapping_target(item_name, group_id, user_id)
         if item is None:
@@ -1252,15 +1445,17 @@ class AdminCommandsMixin:
     ) -> tuple[bool, str, bool]:
         """处理 /投喂管理 映射列表 命令：全局 + 本群道具的映射与校验标记。"""
         del kwargs
-        if not user_id:
-            return False, "无法获取用户信息", True
-        if group_id:
-            if not await self._is_group_admin(group_id, user_id):
-                await self.ctx.send.text("只有管理员才能查看映射列表", stream_id)
-                return False, "非管理员", True
-        elif not self._is_bot_admin(user_id):
-            await self.ctx.send.text("只有Bot管理员才能查看映射列表", stream_id)
-            return False, "非管理员", True
+        user_id = self._norm_id(user_id)
+        group_id = self._norm_id(group_id)
+        ok, reason = await self._require_admin_context(
+            stream_id,
+            user_id,
+            group_id,
+            group_denied_msg="只有管理员才能查看映射列表",
+            private_denied_msg="只有Bot管理员才能查看映射列表",
+        )
+        if not ok:
+            return False, reason, True
 
         overview = await self.db.get_body_mapping_overview(group_id)
         await self._body_link.foods()
