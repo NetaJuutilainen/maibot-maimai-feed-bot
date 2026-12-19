@@ -2,15 +2,15 @@
 
   <!-- Hero Banner (亮/暗色主题自适应) -->
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/assets/readme/hero-night.svg">
-    <img src="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/assets/readme/hero-day.svg" alt="麦麦要吃那个！ · MaiBot Feed Bot" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/assets/readme/hero-night.svg">
+    <img src="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/assets/readme/hero-day.svg" alt="麦麦要吃那个！ · MaiBot Feed Bot" width="100%">
   </picture>
 
   <br/>
 
   <!-- Badges -->
   <p>
-    <img src="https://img.shields.io/badge/Version-2.1.2-ea580c?style=flat-square&labelColor=1e293b" alt="Version 2.1.2">
+    <img src="https://img.shields.io/badge/Version-2.1.3-ea580c?style=flat-square&labelColor=1e293b" alt="Version 2.1.3">
     <img src="https://img.shields.io/badge/MaiBot-%3E%3D1.0.0-f59e0b?style=flat-square&labelColor=1e293b" alt="MaiBot >= 1.0.0">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square&labelColor=1e293b" alt="License: MIT"></a>
     <img src="https://img.shields.io/github/stars/NetaJuutilainen/maibot-maimai-feed-bot?label=Stars&color=eab308&style=flat-square&labelColor=1e293b" alt="Stars">
@@ -20,7 +20,7 @@
   <p>
     MaiBot 投喂插件 —— <b>签到积分</b> · <b>全局 / 群内双层商店</b> · <b>投喂临时说话风格</b> · <b>定时求投喂</b><br/>
     支持按群隔离数据、自定义商品饱食度与签到积分，可选联动 <b>麦麦身体</b> 与 <b>麦生活</b><br/>
-    <sub>基于 <a href="https://github.com/pan-ice/feed-bot">pan-ice/feed-bot</a>（MIT）v1.3.0 改造增强 · 当前版本 <b>2.1.2</b></sub>
+    <sub>基于 <a href="https://github.com/pan-ice/feed-bot">pan-ice/feed-bot</a>（MIT）v1.3.0 改造增强 · 当前版本 <b>2.1.3</b></sub>
   </p>
 
   <!-- Quick Navigation -->
@@ -63,16 +63,16 @@
 ## 🖼️ 效果展示与商店菜单
 
 <div align="center">
-  <a href="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/docs/images/grid_4x4_2048.jpg">
-    <img src="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/docs/images/grid_4x4_2048.jpg" alt="十六种美食场景里的麦麦" width="840"/>
+  <a href="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/docs/images/grid_4x4_2048.jpg">
+    <img src="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/docs/images/grid_4x4_2048.jpg" alt="十六种美食场景里的麦麦" width="840"/>
   </a>
 </div>
 
 <br/>
 
 <div align="center">
-  <a href="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/docs/images/shop_menu.png">
-    <img src="https://cdn.jsdmirror.com/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/docs/images/shop_menu.png" alt="商店菜单示例（含内置 🥛牛奶）" width="760"/>
+  <a href="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/docs/images/shop_menu.png">
+    <img src="https://cdn.jsdelivr.net/gh/NetaJuutilainen/maibot-maimai-feed-bot@main/docs/images/shop_menu.png" alt="商店菜单示例（含内置 🥛牛奶）" width="760"/>
   </a>
 </div>
 
@@ -475,7 +475,7 @@ admin_users = "333 | 444"
     <td align="center" width="50%">
       <br/>
       <b>🐧 QQ 交流与插件测试群</b><br/><br/>
-      <img src="https://cdn.jsdmirror.com/gh/NetaJuutilainen/Maibot_plugin_qq_group_daily_analysis@main/assets/readme/qq-group-qr.webp" width="210" alt="QQ 交流与插件测试群 556461602"><br/><br/>
+      <img src="https://cdn.jsdelivr.net/gh/NetaJuutilainen/Maibot_plugin_qq_group_daily_analysis@main/assets/readme/qq-group-qr.webp" width="210" alt="QQ 交流与插件测试群 556461602"><br/><br/>
       群号：<code>556461602</code><br/>
       <sub>插件使用交流 · 配置答疑 · 新版合成测试体验</sub>
       <br/><br/>
